@@ -80,7 +80,7 @@ function DetailProdukContent() {
     const handleDelete = async () => {
         const result = await Swal.fire({
             title: "Hapus Produk",
-            text: "Apakah Anda yakin ingin menghapus produk ini? Aksi ini tidak dapat dibatalkan!",
+            text: "Produk akan hilang dari katalog, halaman admin, dan keranjang pembeli. Riwayat order yang memuat produk ini tetap tersimpan. Aksi ini tidak dapat dibatalkan dari aplikasi.",
             icon: "warning",
             showCancelButton: true,
             confirmButtonColor: "#ef4444",
