@@ -64,9 +64,7 @@ export default function ProductGrid({ items }) {
         const totalCartQty = cart.reduce((sum, item) => sum + (item.qty || 1), 0);
         setCartCount(totalCartQty);
 
-        // Show success notification with stock info
-        const remainingStock = produkItem.stock - totalQty;
-        setNotification(`${produkItem.name} ditambahkan ke keranjang! (Sisa stok: ${remainingStock})`);
+        setNotification(`${produkItem.name} ditambahkan ke keranjang!`);
         setTimeout(() => setNotification(""), 3000);
     };
 

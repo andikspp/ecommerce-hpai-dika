@@ -19,8 +19,9 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
     const { setCartCount } = useCart();
 
 
+    // Mengembalikan true jika produk berhasil masuk keranjang
     const handleAddToCart = () => {
-        if (!produk) return;
+        if (!produk) return false;
 
         // Stock validation
         if (!produk.stock || produk.stock === 0) {
@@ -30,7 +31,7 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                 text: `Maaf, ${produk.name} sedang habis stok!`,
                 confirmButtonColor: '#10B981'
             });
-            return;
+            return false;
         }
 
         if (qty > produk.stock) {
@@ -40,7 +41,7 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                 text: `Maaf, stok ${produk.name} hanya tersedia ${produk.stock} unit!`,
                 confirmButtonColor: '#10B981'
             });
-            return;
+            return false;
         }
 
         const cart = JSON.parse(localStorage.getItem("cart") || "[]");
@@ -67,7 +68,7 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                     confirmButtonColor: '#10B981'
                 });
             }
-            return;
+            return false;
         }
 
         if (existing) {
@@ -88,16 +89,16 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
         const totalCartQty = cart.reduce((sum, item) => sum + (item.qty || 1), 0);
         setCartCount(totalCartQty);
 
-        const remainingStock = produk.stock - totalQty;
         Swal.fire({
             icon: 'success',
             title: 'Berhasil!',
-            text: `${qty} ${produk.name} berhasil ditambahkan ke keranjang (Sisa stok: ${remainingStock})`,
+            text: `${qty} ${produk.name} berhasil ditambahkan ke keranjang`,
             timer: 2000,
             showConfirmButton: false,
             position: 'top-end',
             toast: true
         });
+        return true;
     };
 
     const handleBuyNow = () => {
@@ -111,7 +112,7 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
             return;
         }
 
-        handleAddToCart();
+        if (!handleAddToCart()) return;
         setTimeout(() => {
             router.push('/checkout');
         }, 500);
@@ -125,6 +126,8 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
     // Stock status
     const isOutOfStock = !produk?.stock || produk.stock === 0;
     const isLowStock = produk?.stock && produk.stock <= 5 && produk.stock > 0;
+    // Jumlah yang diketik melebihi stok: angka dibiarkan, tapi tampilkan peringatan dan kunci tombol beli
+    const exceedsStock = !isOutOfStock && qty > produk.stock;
 
     if (loading) {
         return (
@@ -348,7 +351,7 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                                     Jumlah
                                 </label>
                                 <div className="flex items-center gap-4">
-                                    <div className="flex items-center border border-gray-300 dark:border-gray-600 rounded-xl">
+                                    <div className={`flex items-center border rounded-xl ${exceedsStock ? 'border-red-500 dark:border-red-500' : 'border-gray-300 dark:border-gray-600'}`}>
                                         <button
                                             onClick={() => setQty(Math.max(1, qty - 1))}
                                             disabled={isOutOfStock}
@@ -364,8 +367,10 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                                             max={produk.stock}
                                             value={qty}
                                             disabled={isOutOfStock}
-                                            onChange={(e) => setQty(Math.max(1, Math.min(produk.stock, parseInt(e.target.value) || 1)))}
-                                            className="w-16 px-4 py-3 text-center border-0 focus:ring-0 dark:bg-transparent dark:text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                                            onChange={(e) => setQty(Math.max(1, parseInt(e.target.value) || 1))}
+                                            aria-invalid={exceedsStock}
+                                            aria-describedby={exceedsStock ? "qty-stock-warning" : undefined}
+                                            className={`w-16 px-4 py-3 text-center border-0 focus:ring-0 dark:bg-transparent disabled:opacity-50 disabled:cursor-not-allowed ${exceedsStock ? 'text-red-600 dark:text-red-400 font-semibold' : 'dark:text-white'}`}
                                         />
                                         <button
                                             onClick={() => setQty(Math.min(produk.stock, qty + 1))}
@@ -383,6 +388,14 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                                         </span>
                                     </div>
                                 </div>
+                                {exceedsStock && (
+                                    <p id="qty-stock-warning" role="alert" className="mt-2 flex items-center gap-1.5 text-sm font-medium text-red-600 dark:text-red-400">
+                                        <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                        </svg>
+                                        Stok tidak mencukupi. Tersedia {produk.stock} unit.
+                                    </p>
+                                )}
                             </div>
 
                             {/* Action Buttons */}
@@ -401,7 +414,8 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                                     <>
                                         <button
                                             onClick={handleAddToCart}
-                                            className="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                                            disabled={exceedsStock}
+                                            className="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-green-600 disabled:hover:translate-y-0 disabled:hover:shadow-lg"
                                         >
                                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4m0 0L7 13m0 0l-2.5 5M7 13l-2.5-5m12.5 5v6a2 2 0 01-2 2H9a2 2 0 01-2-2v-6" />
@@ -410,7 +424,8 @@ export default function ProductDetailClient({ initialProduk, initialReviews }) {
                                         </button>
                                         <button
                                             onClick={handleBuyNow}
-                                            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:-translate-y-0.5 flex items-center justify-center gap-2"
+                                            disabled={exceedsStock}
+                                            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:-translate-y-0.5 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 disabled:hover:translate-y-0 disabled:hover:shadow-lg"
                                         >
                                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
