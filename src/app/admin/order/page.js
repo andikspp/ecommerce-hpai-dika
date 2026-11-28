@@ -15,10 +15,19 @@ import {
     FaMapMarkerAlt,
     FaBoxOpen,
     FaCalendarAlt,
-    FaDollarSign
+    FaDollarSign,
+    FaHourglassHalf,
+    FaBan
 } from "react-icons/fa";
 import AdminSidebar from "@/components/AdminSidebar";
+import { displayStatus } from "@/lib/orderStatus";
+
 import { logoutAdminAndRedirect } from "@/lib/session";
+
+// Pesan error dari backend ({ error }) jika ada
+function errorMessage(err, fallback) {
+    return err?.response?.data?.error || fallback;
+}
 
 export default function AdminOrderPage() {
     const [orders, setOrders] = useState([]);
@@ -58,8 +67,19 @@ export default function AdminOrderPage() {
         logoutAdminAndRedirect();
     };
 
-    function renderStatus(status) {
+    function renderStatus(order) {
+        const status = displayStatus(order);
         const statusConfig = {
+            unpaid: {
+                icon: FaHourglassHalf,
+                text: "Belum Dibayar",
+                className: "bg-gray-100 text-gray-700 border-gray-200"
+            },
+            cancelled: {
+                icon: FaBan,
+                text: "Dibatalkan (tidak dibayar)",
+                className: "bg-gray-100 text-gray-500 border-gray-200"
+            },
             pending: {
                 icon: FaClock,
                 text: "Menunggu Konfirmasi",
@@ -118,7 +138,7 @@ export default function AdminOrderPage() {
     const filteredOrders = orders.filter(order => {
         const matchesSearch = (order.noOrder || order.id || "").toString().toLowerCase().includes(search.toLowerCase()) ||
             (order.user?.name || "").toLowerCase().includes(search.toLowerCase());
-        const matchesStatus = statusFilter === "all" || order.status === statusFilter;
+        const matchesStatus = statusFilter === "all" || displayStatus(order) === statusFilter;
         return matchesSearch && matchesStatus;
     });
 
@@ -144,7 +164,7 @@ export default function AdminOrderPage() {
             setSelectedOrder({ ...selectedOrder, status });
             setModalOpen(false);
         } catch (err) {
-            alert("Gagal memperbarui status pesanan.");
+            alert(errorMessage(err, "Gagal memperbarui status pesanan."));
         }
         setActionLoading(false);
     };
@@ -162,7 +182,7 @@ export default function AdminOrderPage() {
             setShowResiModal(false);
             setResi("");
         } catch (err) {
-            alert("Gagal menginput nomor resi.");
+            alert(errorMessage(err, "Gagal menginput nomor resi."));
         }
         setActionLoading(false);
     };
@@ -180,13 +200,13 @@ export default function AdminOrderPage() {
             setShowRejectModal(false);
             setRejectReason("");
         } catch (err) {
-            alert("Gagal menolak pesanan.");
+            alert(errorMessage(err, "Gagal menolak pesanan."));
         }
         setActionLoading(false);
     };
 
     const getStatusCount = (status) => {
-        return orders.filter(order => order.status === status).length;
+        return orders.filter(order => displayStatus(order) === status).length;
     };
 
     if (isChecking || loading) {
@@ -282,11 +302,13 @@ export default function AdminOrderPage() {
                                     onChange={e => setStatusFilter(e.target.value)}
                                 >
                                     <option value="all">Semua Status</option>
+                                    <option value="unpaid">Belum Dibayar</option>
                                     <option value="pending">Menunggu Konfirmasi</option>
                                     <option value="accepted">Terkonfirmasi</option>
                                     <option value="shipped">Terkirim</option>
                                     <option value="delivered">Selesai</option>
                                     <option value="rejected">Ditolak</option>
+                                    <option value="cancelled">Dibatalkan (tidak dibayar)</option>
                                 </select>
                                 <FaFilter className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                             </div>
@@ -367,7 +389,7 @@ export default function AdminOrderPage() {
                                                 </div>
                                             </td>
                                             <td className="px-6 py-4">
-                                                {renderStatus(order.status)}
+                                                {renderStatus(order)}
                                             </td>
                                             <td className="px-6 py-4">
                                                 <button
@@ -419,7 +441,7 @@ export default function AdminOrderPage() {
                                         </div>
                                         <div className="flex justify-between">
                                             <span className="text-gray-600 dark:text-gray-400">Status:</span>
-                                            {renderStatus(selectedOrder.status)}
+                                            {renderStatus(selectedOrder)}
                                         </div>
                                     </div>
                                 </div>
@@ -493,7 +515,17 @@ export default function AdminOrderPage() {
 
                             {/* Action Buttons */}
                             <div className="flex flex-wrap gap-3 pt-4 border-t border-gray-200 dark:border-gray-700">
-                                {selectedOrder.status === "pending" && (
+                                {displayStatus(selectedOrder) === "unpaid" && (
+                                    <p className="w-full text-sm text-gray-600 dark:text-gray-400">
+                                        Pesanan ini belum dibayar. Tombol terima/tolak muncul setelah pembayaran lunas. Jika tidak dibayar dalam 60 menit, pesanan dibatalkan otomatis dan stok dikembalikan.
+                                    </p>
+                                )}
+                                {displayStatus(selectedOrder) === "cancelled" && (
+                                    <p className="w-full text-sm text-gray-600 dark:text-gray-400">
+                                        Pesanan dibatalkan karena tidak dibayar atau pembayaran gagal. Stok sudah dikembalikan; tidak ada yang perlu diproses.
+                                    </p>
+                                )}
+                                {displayStatus(selectedOrder) === "pending" && (
                                     <>
                                         <button
                                             className="flex-1 bg-green-600 hover:bg-green-700 text-white px-6 py-3 rounded-lg font-semibold transition-colors"

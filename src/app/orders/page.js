@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import axios from "axios";
 import { getCurrentUser } from "@/lib/session";
+import { displayStatus } from "@/lib/orderStatus";
 
 export default function OrdersPage() {
     const [orders, setOrders] = useState([]);
@@ -36,8 +37,21 @@ export default function OrdersPage() {
         fetchOrders();
     }, []);
 
-    function renderStatus(status) {
+    function renderStatus(order) {
+        const status = displayStatus(order) || "";
         const statusConfig = {
+            unpaid: {
+                label: "Menunggu Pembayaran",
+                bg: "bg-orange-100 dark:bg-orange-900/30",
+                text: "text-orange-800 dark:text-orange-300",
+                icon: "💳"
+            },
+            cancelled: {
+                label: "Dibatalkan",
+                bg: "bg-gray-100 dark:bg-gray-700",
+                text: "text-gray-600 dark:text-gray-300",
+                icon: "🚫"
+            },
             pending: {
                 label: "Menunggu Konfirmasi",
                 bg: "bg-amber-100 dark:bg-amber-900/30",
@@ -100,15 +114,17 @@ export default function OrdersPage() {
     // Filter orders based on status
     const filteredOrders = filterStatus === "all"
         ? orders
-        : orders.filter(order => order.status === filterStatus);
+        : orders.filter(order => displayStatus(order) === filterStatus);
 
     // Get order statistics
+    const countBy = (key) => orders.filter(o => displayStatus(o) === key).length;
     const stats = {
         total: orders.length,
-        pending: orders.filter(o => o.status === "pending").length,
-        accepted: orders.filter(o => o.status === "accepted").length,
-        shipped: orders.filter(o => o.status === "shipped").length,
-        delivered: orders.filter(o => o.status === "delivered").length
+        unpaid: countBy("unpaid"),
+        pending: countBy("pending"),
+        accepted: countBy("accepted"),
+        shipped: countBy("shipped"),
+        delivered: countBy("delivered")
     };
 
     if (loading) {
@@ -194,8 +210,8 @@ export default function OrdersPage() {
                     </div>
                     <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg">
                         <div className="text-center">
-                            <div className="text-2xl font-bold text-amber-600">{stats.pending}</div>
-                            <div className="text-sm text-gray-600 dark:text-gray-400">Menunggu</div>
+                            <div className="text-2xl font-bold text-orange-600">{stats.unpaid}</div>
+                            <div className="text-sm text-gray-600 dark:text-gray-400">Belum Dibayar</div>
                         </div>
                     </div>
                     <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg">
@@ -223,11 +239,13 @@ export default function OrdersPage() {
                     <div className="flex flex-wrap gap-2">
                         {[
                             { key: "all", label: "Semua", count: stats.total },
-                            { key: "pending", label: "Menunggu", count: stats.pending },
+                            { key: "unpaid", label: "Belum Dibayar", count: stats.unpaid },
+                            { key: "pending", label: "Menunggu Konfirmasi", count: stats.pending },
                             { key: "accepted", label: "Dikonfirmasi", count: stats.accepted },
                             { key: "shipped", label: "Dikirim", count: stats.shipped },
                             { key: "delivered", label: "Selesai", count: stats.delivered },
-                            { key: "rejected", label: "Ditolak", count: orders.filter(o => o.status === "rejected").length }
+                            { key: "rejected", label: "Ditolak", count: countBy("rejected") },
+                            { key: "cancelled", label: "Dibatalkan", count: countBy("cancelled") }
                         ].map((filter) => (
                             <button
                                 key={filter.key}
@@ -290,7 +308,7 @@ export default function OrdersPage() {
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            {renderStatus(order.status)}
+                                            {renderStatus(order)}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm text-gray-900 dark:text-white">
@@ -334,7 +352,7 @@ export default function OrdersPage() {
                                                 {formatDate(order.createdAt)}
                                             </div>
                                         </div>
-                                        {renderStatus(order.status)}
+                                        {renderStatus(order)}
                                     </div>
 
                                     <div className="grid grid-cols-2 gap-4 mb-4">
