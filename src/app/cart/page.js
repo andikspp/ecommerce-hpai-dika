@@ -6,172 +6,96 @@ import Swal from "sweetalert2";
 import { useCart } from "../CartContext";
 import { getCurrentUser } from "@/lib/session";
 import { productImageSrc } from "@/lib/imageUrl";
+import { readLocalCart, toCartItem, refreshCartItems, stockStatus } from "@/lib/cart";
 
 export default function CartPage() {
     const [cart, setCart] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [productStock, setProductStock] = useState({});
+    const [removedNames, setRemovedNames] = useState([]);
     const { setCartCount } = useCart();
 
     useEffect(() => {
         const fetchCart = async () => {
-            const localCart = JSON.parse(localStorage.getItem("cart") || "[]");
+            const localCart = readLocalCart();
             const userId = (await getCurrentUser())?.id ?? null;
 
+            let merged = localCart;
             if (userId) {
                 let dbCart = [];
                 try {
                     const res = await axios.get(`/api/cart/${userId}`);
-                    dbCart = res.data.items || [];
+                    dbCart = (res.data.items || []).map(toCartItem);
                 } catch { }
-                const merged = [...dbCart];
-                localCart.forEach(localItem => {
-                    const foundIdx = merged.findIndex(item =>
-                        (item.productId || item.id) === (localItem.productId || localItem.id)
-                    );
-                    if (foundIdx !== -1) {
-                        merged[foundIdx].qty = localItem.qty;
-                    } else {
-                        merged.push(localItem);
-                    }
+                // Jumlah di perangkat ini diutamakan; item yang hanya ada di server ikut ditambahkan
+                merged = [...localCart];
+                dbCart.forEach((dbItem) => {
+                    if (!merged.some((item) => item.id === dbItem.id)) merged.push(dbItem);
                 });
-                setCart(merged);
-                localStorage.setItem("cart", JSON.stringify(merged));
-            } else {
-                setCart(localCart);
             }
-            await fetchProductStocks(localCart);
+
+            const refreshed = await refreshCartItems(merged);
+            setCart(refreshed.items);
+            setRemovedNames(refreshed.removedNames);
             setLoading(false);
         };
         fetchCart();
     }, []);
 
-    // Fungsi untuk mengambil stok produk
-    const fetchProductStocks = async (cartItems) => {
-        try {
-            const stockData = {};
-            for (const item of cartItems) {
-                const productId = item.productId || item.id;
-                try {
-                    const response = await axios.get(`/api/produk/${productId}`);
-                    stockData[productId] = response.data.stock || 0;
-                } catch (error) {
-                    console.error(`Error fetching stock for product ${productId}:`, error);
-                    stockData[productId] = 0;
-                }
-            }
-            setProductStock(stockData);
-        } catch (error) {
-            console.error("Error fetching product stocks:", error);
-        }
-    };
+    // Simpan setiap perubahan keranjang ke localStorage dan perbarui badge di navbar
+    useEffect(() => {
+        if (loading) return;
+        localStorage.setItem("cart", JSON.stringify(cart));
+        setCartCount(cart.reduce((sum, item) => sum + (item.qty || 0), 0));
+    }, [cart, loading, setCartCount]);
 
-    const total = cart.reduce((sum, item) => {
-        const product = item.product || item;
-        return sum + (product.price * item.qty);
-    }, 0);
+    const total = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+    const totalQty = cart.reduce((sum, item) => sum + (item.qty || 0), 0);
+    const hasProblem = cart.some((item) => stockStatus(item).hasProblem);
 
     const handleRemove = async (id) => {
-        const result = await Swal.fire({
-            title: 'Hapus Item?',
-            text: 'Apakah Anda yakin ingin menghapus item ini dari keranjang?',
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonColor: '#ef4444',
-            cancelButtonColor: '#6b7280',
-            confirmButtonText: 'Ya, Hapus',
-            cancelButtonText: 'Batal'
-        });
+        const index = cart.findIndex((item) => item.id === id);
+        if (index === -1) return;
+        const removedItem = cart[index];
+        const newCart = cart.filter((item) => item.id !== id);
+        setCart(newCart);
 
-        if (result.isConfirmed) {
-            const newCart = cart.filter((item) => item.id !== id);
-            setCart(newCart);
-            localStorage.setItem("cart", JSON.stringify(newCart));
-
-            const totalQty = newCart.reduce((sum, item) => sum + (item.qty || 1), 0);
-            setCartCount(totalQty);
-
-            if (newCart.length === 0) {
-                if (await getCurrentUser()) {
-                    try {
-                        await axios.post("/api/cart/save", { cart: [] });
-                    } catch (e) {
-                        console.error("Gagal menghapus cart di backend:", e);
-                    }
-                }
+        // Keranjang kosong: kosongkan juga di server agar item tidak muncul lagi saat halaman dibuka ulang
+        if (newCart.length === 0 && await getCurrentUser()) {
+            try {
+                await axios.post("/api/cart/save", { cart: [] });
+            } catch (e) {
+                console.error("Gagal menghapus cart di backend:", e);
             }
+        }
 
-            Swal.fire({
-                title: 'Berhasil!',
-                text: 'Item berhasil dihapus dari keranjang',
-                icon: 'success',
-                timer: 1500,
-                showConfirmButton: false
+        const result = await Swal.fire({
+            toast: true,
+            position: "bottom",
+            icon: "success",
+            title: `${removedItem.name || "Produk"} dihapus dari keranjang`,
+            showConfirmButton: true,
+            confirmButtonText: "Batalkan",
+            confirmButtonColor: "#16a34a",
+            timer: 4000,
+            timerProgressBar: true,
+        });
+        if (result.isConfirmed) {
+            setCart((current) => {
+                if (current.some((item) => item.id === removedItem.id)) return current;
+                const restored = [...current];
+                restored.splice(Math.min(index, restored.length), 0, removedItem);
+                return restored;
             });
         }
     };
 
     const handleQtyChange = (id, qty) => {
-        if (qty < 1) return;
-
-        // Validasi stok
-        const productId = cart.find(item => item.id === id)?.productId || id;
-        const availableStock = productStock[productId] || 0;
-
-        if (qty > availableStock) {
-            Swal.fire({
-                icon: 'warning',
-                title: 'Stok Tidak Mencukupi',
-                text: `Stok tersedia hanya ${availableStock} unit. Jumlah akan disesuaikan dengan stok yang tersedia.`,
-                confirmButtonText: 'OK',
-                customClass: {
-                    popup: 'rounded-2xl'
-                }
-            });
-            qty = availableStock;
-        }
-
-        const newCart = cart.map((item) =>
-            item.id === id ? { ...item, qty } : item
-        );
-        setCart(newCart);
-        localStorage.setItem("cart", JSON.stringify(newCart));
-
-        const totalQty = newCart.reduce((sum, item) => sum + (item.qty || 1), 0);
-        setCartCount(totalQty);
+        if (!Number.isFinite(qty) || qty < 1) return;
+        setCart((current) => current.map((item) => (item.id === id ? { ...item, qty } : item)));
     };
 
     const handleCheckout = async () => {
-        // Validasi stok sebelum checkout
-        const invalidItems = cart.filter(item => {
-            const productId = item.productId || item.id;
-            const availableStock = productStock[productId] || 0;
-            return item.qty > availableStock;
-        });
-
-        if (invalidItems.length > 0) {
-            Swal.fire({
-                icon: 'error',
-                title: 'Stok Tidak Mencukupi',
-                html: `
-                    <p>Beberapa produk memiliki stok yang tidak mencukupi:</p>
-                    <ul class="text-left mt-2">
-                        ${invalidItems.map(item => {
-                    const product = item.product || item;
-                    const productId = item.productId || item.id;
-                    const availableStock = productStock[productId] || 0;
-                    return `<li>• ${product.name}: Diminta ${item.qty}, Tersedia ${availableStock}</li>`;
-                }).join('')}
-                    </ul>
-                    <p class="mt-2">Silakan sesuaikan jumlah produk sebelum melanjutkan.</p>
-                `,
-                confirmButtonText: 'OK',
-                customClass: {
-                    popup: 'rounded-2xl'
-                }
-            });
-            return;
-        }
+        if (hasProblem) return;
 
         if (!(await getCurrentUser())) {
             Swal.fire({
@@ -255,6 +179,27 @@ export default function CartPage() {
             </div>
 
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8">
+                {/* Produk yang sudah dihapus admin dan dikeluarkan dari keranjang */}
+                {removedNames.length > 0 && (
+                    <div role="status" className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
+                        <svg className="w-5 h-5 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <p className="flex-1 text-sm">
+                            {removedNames.length === 1 ? "Produk ini" : "Produk berikut"} sudah tidak dijual dan dikeluarkan dari keranjang: <strong>{removedNames.join(", ")}</strong>.
+                        </p>
+                        <button
+                            onClick={() => setRemovedNames([])}
+                            className="text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-100"
+                            aria-label="Tutup pemberitahuan"
+                        >
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                        </button>
+                    </div>
+                )}
+
                 {cart.length === 0 ? (
                     // Empty Cart State
                     <div className="bg-white dark:bg-gray-800 rounded-3xl shadow-lg p-12 text-center">
@@ -287,22 +232,14 @@ export default function CartPage() {
                                 </div>
 
                                 <div className="divide-y divide-gray-200 dark:divide-gray-700">
-                                    {cart.map((item) => {
-                                        const product = item.product || item;
-                                        const productId = item.productId || item.id;
-                                        const availableStock = productStock[productId] || 0;
-
-                                        return (
-                                            <CartItem
-                                                key={item.id}
-                                                item={item}
-                                                product={product}
-                                                availableStock={availableStock}
-                                                onQtyChange={handleQtyChange}
-                                                onRemove={handleRemove}
-                                            />
-                                        );
-                                    })}
+                                    {cart.map((item) => (
+                                        <CartItem
+                                            key={item.id}
+                                            item={item}
+                                            onQtyChange={handleQtyChange}
+                                            onRemove={handleRemove}
+                                        />
+                                    ))}
                                 </div>
                             </div>
                         </div>
@@ -314,26 +251,23 @@ export default function CartPage() {
                                     Ringkasan Pesanan
                                 </h2>
 
-                                <div className="space-y-4 mb-6">
-                                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                                        <span>Subtotal ({cart.length} item)</span>
+                                <div className="mb-6">
+                                    <div className="flex justify-between items-baseline text-lg font-bold text-gray-800 dark:text-white">
+                                        <span>Total Harga <span className="text-sm font-normal text-gray-500 dark:text-gray-400">({totalQty} barang)</span></span>
                                         <span>Rp {total.toLocaleString("id-ID")}</span>
-                                    </div>
-                                    <div className="flex justify-between text-gray-600 dark:text-gray-400">
-                                        <span>Ongkos Kirim</span>
-                                        <span>Dihitung saat checkout</span>
-                                    </div>
-                                    <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
-                                        <div className="flex justify-between text-lg font-bold text-gray-800 dark:text-white">
-                                            <span>Total</span>
-                                            <span>Rp {total.toLocaleString("id-ID")}</span>
-                                        </div>
                                     </div>
                                 </div>
 
+                                {hasProblem && (
+                                    <p className="mb-3 text-sm text-red-600 dark:text-red-400">
+                                        Sesuaikan jumlah atau hapus produk yang ditandai merah sebelum checkout.
+                                    </p>
+                                )}
+
                                 <button
                                     onClick={handleCheckout}
-                                    className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-6 rounded-xl transition-colors duration-200 flex items-center justify-center gap-2"
+                                    disabled={hasProblem}
+                                    className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-6 rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-green-600"
                                 >
                                     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -377,51 +311,46 @@ export default function CartPage() {
     );
 }
 
-// Cart Item Component
-function CartItem({ item, product, onQtyChange, onRemove }) {
-    const [qty, setQty] = useState(item.qty);
-
-    const handleQtyUpdate = (newQty) => {
-        if (newQty < 1) return;
-        setQty(newQty);
-        onQtyChange(item.id, newQty);
-    };
+// Satu baris produk di keranjang. Jumlah dikendalikan halaman (satu sumber data),
+// sehingga angka di input, subtotal, dan total ringkasan selalu sama.
+function CartItem({ item, onQtyChange, onRemove }) {
+    const { stockKnown, unavailable, exceedsStock } = stockStatus(item);
+    const warningId = `stock-warning-${item.id}`;
+    const productHref = `/product/${item.id}`;
 
     return (
-        <div className="p-6 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors duration-200">
+        <div className={`p-6 transition-colors duration-200 ${exceedsStock || unavailable ? 'bg-red-50/60 dark:bg-red-900/10' : 'hover:bg-gray-50 dark:hover:bg-gray-700/30'}`}>
             <div className="flex flex-col sm:flex-row gap-4">
                 {/* Product Image */}
-                <img
-                    src={
-                        productImageSrc(product.imageUrl)
-                    }
-                    alt={product.name || "Produk"}
-                    className="w-20 h-20 sm:w-24 sm:h-24 object-cover rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-600"
-                />
+                <Link href={productHref} className="flex-shrink-0">
+                    <img
+                        src={productImageSrc(item.imageUrl)}
+                        alt={item.name || "Produk"}
+                        className={`w-20 h-20 sm:w-24 sm:h-24 object-cover rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-600 ${unavailable ? 'grayscale opacity-60' : ''}`}
+                    />
+                </Link>
 
                 {/* Product Info */}
                 <div className="flex-1 min-w-0">
-                    <h3 className="text-lg font-semibold text-gray-800 dark:text-white mb-1">
-                        {product.name || "Produk"}
-                    </h3>
-                    <p className="text-gray-600 dark:text-gray-400 text-sm mb-3">
-                        {product.description ? product.description.substring(0, 100) + "..." : "Produk herbal HPAI berkualitas"}
-                    </p>
+                    <Link
+                        href={productHref}
+                        className="block text-lg font-semibold text-gray-800 dark:text-white hover:text-green-600 dark:hover:text-green-400 mb-1 truncate"
+                    >
+                        {item.name || "Produk"}
+                    </Link>
+                    <div className="text-xl font-bold text-green-600 dark:text-green-400 mb-3">
+                        Rp {(item.price || 0).toLocaleString("id-ID")}
+                    </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                        {/* Price */}
-                        <div className="text-xl font-bold text-green-600 dark:text-green-400">
-                            Rp {(product.price || 0).toLocaleString("id-ID")}
-                        </div>
-
-                        {/* Quantity & Actions */}
-                        <div className="flex items-center gap-4">
-                            {/* Quantity Controls */}
-                            <div className="flex items-center border border-gray-300 dark:border-gray-600 rounded-lg">
+                        {/* Quantity Controls */}
+                        <div>
+                            <div className={`inline-flex items-center border rounded-lg ${exceedsStock ? 'border-red-500' : 'border-gray-300 dark:border-gray-600'} ${unavailable ? 'opacity-50' : ''}`}>
                                 <button
-                                    onClick={() => handleQtyUpdate(qty - 1)}
-                                    className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200 rounded-l-lg"
-                                    disabled={qty <= 1}
+                                    onClick={() => onQtyChange(item.id, item.qty - 1)}
+                                    className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200 rounded-l-lg disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                    disabled={unavailable || item.qty <= 1}
+                                    aria-label="Kurangi jumlah"
                                 >
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 12H4" />
@@ -430,13 +359,19 @@ function CartItem({ item, product, onQtyChange, onRemove }) {
                                 <input
                                     type="number"
                                     min="1"
-                                    value={qty}
-                                    onChange={(e) => handleQtyUpdate(parseInt(e.target.value) || 1)}
-                                    className="w-16 px-3 py-2 text-center border-0 focus:ring-0 dark:bg-transparent dark:text-white"
+                                    value={item.qty}
+                                    disabled={unavailable}
+                                    onChange={(e) => onQtyChange(item.id, Math.max(1, parseInt(e.target.value) || 1))}
+                                    aria-label={`Jumlah ${item.name || "produk"}`}
+                                    aria-invalid={exceedsStock}
+                                    aria-describedby={exceedsStock || unavailable ? warningId : undefined}
+                                    className={`w-16 px-3 py-2 text-center border-0 focus:ring-0 dark:bg-transparent disabled:cursor-not-allowed ${exceedsStock ? 'text-red-600 dark:text-red-400 font-semibold' : 'dark:text-white'}`}
                                 />
                                 <button
-                                    onClick={() => handleQtyUpdate(qty + 1)}
-                                    className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200 rounded-r-lg"
+                                    onClick={() => onQtyChange(item.id, item.qty + 1)}
+                                    className="p-2 hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors duration-200 rounded-r-lg disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                                    disabled={unavailable || (stockKnown && item.qty >= item.stock)}
+                                    aria-label="Tambah jumlah"
                                 >
                                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
@@ -444,25 +379,39 @@ function CartItem({ item, product, onQtyChange, onRemove }) {
                                 </button>
                             </div>
 
+                            {(exceedsStock || unavailable) && (
+                                <p id={warningId} role="alert" className="mt-2 flex items-center gap-1.5 text-sm font-medium text-red-600 dark:text-red-400">
+                                    <svg className="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                    </svg>
+                                    {unavailable
+                                        ? (item.isActive === false ? "Produk sedang tidak dijual. Hapus dari keranjang untuk melanjutkan." : "Stok habis. Hapus dari keranjang untuk melanjutkan.")
+                                        : `Stok tidak mencukupi. Tersedia ${item.stock} unit.`}
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-4">
+                            {/* Subtotal */}
+                            <div className="text-right">
+                                <span className="text-sm text-gray-500 dark:text-gray-400">Subtotal: </span>
+                                <span className="text-lg font-semibold text-gray-800 dark:text-white">
+                                    Rp {((item.price || 0) * item.qty).toLocaleString("id-ID")}
+                                </span>
+                            </div>
+
                             {/* Remove Button */}
                             <button
                                 onClick={() => onRemove(item.id)}
                                 className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-all duration-200"
                                 title="Hapus dari keranjang"
+                                aria-label={`Hapus ${item.name || "produk"} dari keranjang`}
                             >
                                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                 </svg>
                             </button>
                         </div>
-                    </div>
-
-                    {/* Subtotal */}
-                    <div className="mt-3 text-right">
-                        <span className="text-sm text-gray-500 dark:text-gray-400">Subtotal: </span>
-                        <span className="text-lg font-semibold text-gray-800 dark:text-white">
-                            Rp {((product.price || 0) * qty).toLocaleString("id-ID")}
-                        </span>
                     </div>
                 </div>
             </div>
