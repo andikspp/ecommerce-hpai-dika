@@ -92,7 +92,11 @@ export default function EditProfilePage() {
                     popup: 'rounded-2xl'
                 }
             }).then(() => {
-                router.push("/profile");
+                // ?next=/checkout: kembali ke halaman asal. Hanya path internal agar tidak bisa
+                // dipakai untuk mengarahkan user ke situs lain.
+                const next = new URLSearchParams(window.location.search).get("next");
+                const isInternalPath = next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\");
+                router.push(isInternalPath ? next : "/profile");
             });
         } catch (err) {
             const errorMsg = err.response?.data?.error || "Gagal update profil";

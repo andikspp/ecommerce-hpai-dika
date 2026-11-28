@@ -60,7 +60,10 @@ Katalog (`/product`) dan detail produk (`/product/[id]`) adalah Server Component
 
 Halaman checkout hanya mengirim `productId` dan `qty` ke `POST /api/create-transaction`. Harga, ongkir, total, dan status pembayaran ditentukan backend. Status "lunas" hanya berasal dari webhook Midtrans ke backend, bukan dari callback popup di browser.
 
-Ongkir yang ditampilkan di checkout (Rp20.000) ditulis di kode. Jika `ONGKIR_FLAT` di backend diubah, samakan juga di [`checkout/page.js`](src/app/checkout/page.js).
+- Ongkir (flat, sama untuk semua kurir), daftar kurir, dan batas waktu bayar diambil dari `GET /api/checkout-options`, jadi tidak ada angka ongkir yang ditulis di frontend.
+- Saat halaman dibuka, harga dan stok tiap produk diambil ulang dari server. Jika ada produk yang dihapus, nonaktif, atau stoknya kurang, user dikembalikan ke `/cart`.
+- Tombol bayar terkunci selama alamat belum diisi. Link "Isi Alamat" membuka `/profile/edit?next=/checkout`, lalu kembali ke checkout setelah disimpan.
+- Setelah order dibuat, menekan bayar lagi membuka pembayaran yang sama (tidak membuat order baru). Order yang belum dibayar bisa dibayar dari halaman detail pesanan (`/order-confirmation`) lewat tombol "Bayar Sekarang" sampai batas waktunya habis.
 
 ## Struktur halaman
 

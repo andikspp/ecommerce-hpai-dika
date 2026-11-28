@@ -5,6 +5,7 @@ import Link from "next/link";
 import axios from "axios";
 import Swal from "sweetalert2";
 import { productImageSrc } from "@/lib/imageUrl";
+import { loadSnap, paymentDeadline } from "@/lib/midtrans";
 
 // Component yang menggunakan useSearchParams
 function OrderConfirmationContent() {
@@ -22,6 +23,18 @@ function OrderConfirmationContent() {
     const [userId, setUserId] = useState(null);
     const [reviewedProducts, setReviewedProducts] = useState(new Set());
     const [existingReviews, setExistingReviews] = useState([]);
+    const [paymentExpiryMinutes, setPaymentExpiryMinutes] = useState(60);
+    const [now, setNow] = useState(() => Date.now());
+    const [openingPayment, setOpeningPayment] = useState(false);
+
+    // Batas waktu bayar dari backend, dan jam yang diperbarui tiap 30 detik untuk tombol "Bayar Sekarang"
+    useEffect(() => {
+        axios.get("/api/checkout-options")
+            .then((res) => setPaymentExpiryMinutes(res.data.paymentExpiryMinutes || 60))
+            .catch(() => { });
+        const timer = setInterval(() => setNow(Date.now()), 30 * 1000);
+        return () => clearInterval(timer);
+    }, []);
 
     useEffect(() => {
         const fetchOrderAndReviews = async () => {
@@ -77,6 +90,39 @@ function OrderConfirmationContent() {
 
         fetchOrderAndReviews();
     }, [orderId]);
+
+    // Buka lagi popup pembayaran untuk order yang masih menunggu pembayaran.
+    // Memakai Snap token yang sama, jadi tidak ada order atau pemesanan stok baru.
+    const handlePayNow = async () => {
+        if (!order?.snapToken || openingPayment) return;
+        setOpeningPayment(true);
+        try {
+            const snap = await loadSnap();
+            snap.pay(order.snapToken, {
+                // Status final tetap dari webhook; muat ulang untuk menampilkan status terbaru
+                onSuccess: () => window.location.reload(),
+                onPending: () => window.location.reload(),
+                onError: () => {
+                    Swal.fire({
+                        icon: "error",
+                        title: "Pembayaran Gagal",
+                        text: "Silakan coba lagi atau pilih metode pembayaran lain.",
+                        confirmButtonColor: "#16a34a",
+                    });
+                },
+                onClose: () => { },
+            });
+        } catch {
+            Swal.fire({
+                icon: "error",
+                title: "Halaman Pembayaran Gagal Dimuat",
+                text: "Periksa koneksi internet Anda, lalu coba lagi.",
+                confirmButtonColor: "#16a34a",
+            });
+        } finally {
+            setOpeningPayment(false);
+        }
+    };
 
     const handleSetRating = (productId, rating) => {
         setRatings(prev => ({
@@ -500,6 +546,40 @@ function OrderConfirmationContent() {
                                     #{order.noOrder}
                                 </p>
                             </div>
+
+                            {/* Bayar ulang: order masih menunggu pembayaran */}
+                            {order.paymentStatus === "pending" && (() => {
+                                const deadline = paymentDeadline(order, paymentExpiryMinutes);
+                                const expired = deadline && deadline.getTime() <= now;
+                                if (expired) {
+                                    return (
+                                        <p className="mt-6 text-white/90">
+                                            Batas waktu pembayaran sudah lewat. Pesanan akan dibatalkan otomatis.
+                                        </p>
+                                    );
+                                }
+                                return (
+                                    <div className="mt-6">
+                                        {order.snapToken && (
+                                            <button
+                                                onClick={handlePayNow}
+                                                disabled={openingPayment}
+                                                className="inline-flex items-center justify-center gap-2 px-8 py-4 bg-white text-amber-700 hover:bg-amber-50 font-bold rounded-xl shadow-lg transition-colors duration-200 disabled:opacity-70 disabled:cursor-wait"
+                                            >
+                                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                                                </svg>
+                                                {openingPayment ? "Membuka Pembayaran..." : "Bayar Sekarang"}
+                                            </button>
+                                        )}
+                                        {deadline && (
+                                            <p className="mt-3 text-sm text-white/90">
+                                                Bayar sebelum {deadline.toLocaleString("id-ID", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     </div>
 
